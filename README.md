@@ -1,7 +1,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version: 0.3.1](https://img.shields.io/badge/version-0.3.1-blue.svg)](https://www.npmjs.com/package/@lokeraar/pi-opendesign-bridge)
+[![Version: 0.5.0-iai.1](https://img.shields.io/badge/version-0.5.0--iai.1-blue.svg)](https://github.com/maiconcrespo/pi-opendesign-bridge)
 
-# @lokeraar/pi-opendesign-bridge
+> **This is a fork.** Base: [`rgaricano/pi-opendesign-bridge`](https://github.com/rgaricano/pi-opendesign-bridge) (itself a fork of Lokeraar's `@lokeraar/pi-opendesign-bridge`). It keeps the whole curated catalog, the donor rules and the free discovery untouched, and changes two behaviours: the live refresh is scheduled instead of blocking startup, and the catalog can be filtered by the subscription plan. See [What this fork changes](#-what-this-fork-changes).
+
+# pi-opendesign-bridge (fork)
 
 <a href="https://github.com/Gentleman-Programming/gentle-ai">
   <img width="220" src="https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/docs/assets/brand/built-with-gentle-ai.png" alt="Built with Gentle-AI" />
@@ -28,29 +30,19 @@ inference request** to discover them.
 
 | | |
 |---|---|
-| 📦 **npm** | [`@lokeraar/pi-opendesign-bridge`](https://www.npmjs.com/package/@lokeraar/pi-opendesign-bridge) |
-| 🌐 **Pi catalog** | [pi.dev/packages/@lokeraar/pi-opendesign-bridge](https://pi.dev/packages/@lokeraar/pi-opendesign-bridge) |
-| ⭐ **Source** | [github.com/Lokeraar/pi-opendesign-bridge](https://github.com/Lokeraar/pi-opendesign-bridge) |
+| ⭐ **Source (this fork)** | [github.com/maiconcrespo/pi-opendesign-bridge](https://github.com/maiconcrespo/pi-opendesign-bridge) |
+| 🍴 **Base** | [github.com/rgaricano/pi-opendesign-bridge](https://github.com/rgaricano/pi-opendesign-bridge) |
+| 📦 **Upstream package** | [`@lokeraar/pi-opendesign-bridge`](https://www.npmjs.com/package/@lokeraar/pi-opendesign-bridge) |
+| 🌐 **Upstream catalog page** | [pi.dev/packages/@lokeraar/pi-opendesign-bridge](https://pi.dev/packages/@lokeraar/pi-opendesign-bridge) |
 
-Install it in Pi:
-
-```bash
-pi install npm:@lokeraar/pi-opendesign-bridge
-```
-
-Straight from the repository, if you would rather follow `main` than a release:
+Install this fork in Pi:
 
 ```bash
-pi install git:github.com/Lokeraar/pi-opendesign-bridge
+pi install git:github.com/maiconcrespo/pi-opendesign-bridge
 ```
 
-The git form tracks `main`, so it can change under you. Prefer npm unless you are
-testing something specific, or a fix has not been published yet — during that
-window this is the only way to get it. To pin a release:
-
-```bash
-pi install git:github.com/Lokeraar/pi-opendesign-bridge#v0.3.1
-```
+The git form tracks `main`. Upstream — without the two changes described below —
+is `pi install npm:@lokeraar/pi-opendesign-bridge`; install one, not both.
 
 > **First check how the older copy was installed.** Pi can load an extension as
 > an installed package, or directly from a `.ts` file in `~/.pi/agent/extensions/`.
@@ -61,7 +53,7 @@ pi install git:github.com/Lokeraar/pi-opendesign-bridge#v0.3.1
 > update it in place:
 >
 > ```bash
-> pi update npm:@lokeraar/pi-opendesign-bridge
+> pi update git:github.com/maiconcrespo/pi-opendesign-bridge
 > ```
 >
 > If `pi list` shows it was installed from git, update that same source instead:
@@ -79,6 +71,68 @@ pi install git:github.com/Lokeraar/pi-opendesign-bridge#v0.3.1
 > 💛 If this bridge ever saved you from guessing a model's limits, a ⭐ on the
 > repo goes a long way — it is the only thing that helps somebody else find it.
 > Every star is read by a human, and so is every bug report.
+
+## 🔀 What this fork changes
+
+Two behaviours, both about the same problem: the catalog did not move and Pi
+seemed to hang. The full diff lives in
+[`compare/rgaricano:main...main`](https://github.com/rgaricano/pi-opendesign-bridge/compare/main...maiconcrespo:pi-opendesign-bridge:main).
+
+### 1. The live refresh no longer blocks startup
+
+Upstream runs `GET /v1/models` inside `refreshModels()`, which Pi awaits, with a
+15 s budget — measured at ~140 s against `amr-link` on a bad day. The workaround
+was `PI_OPENDESIGN_LIVE=0`, and that froze the catalog.
+
+Now the read and the write are split (stale-while-revalidate):
+
+| | Before | Now |
+|---|---|---|
+| Startup | waits for the fetch (up to 15 s) | serves the stored catalog instantly |
+| Fetch | inside the awaited refresh, every session | detached, only when the store is older than the TTL (`PI_OPENDESIGN_TTL_HOURS`, 24 h by default) |
+| Concurrent sessions | one GET each | one GET total: the attempt is stamped before the request |
+| New model | visible in the same session | lands in the store for the next session |
+| On demand | — | `/opendesign-refresh`, `PI_OPENDESIGN_REFRESH=1`, or Pi's own `context.force` — the only paths that wait |
+| Failed fetch | retried every startup | buys no silence: only a success sets the freshness clock |
+
+A failed fetch never surfaces: the stored catalog keeps serving, and the curated
+values that Pi actually uses are local anyway.
+
+### 2. The catalog can be filtered by plan
+
+`GET /models` answers ids and shapes but **no tier** — the gateway never says
+which models the subscription pays for. So the plan is declared once and the map
+generated from the pricing page's "Model Comparison Across All Plans" table
+(`plan-models.ts`, 67 rows × go/plus/pro/max/ultra) decides what `/model` shows.
+
+```text
+/opendesign-plan          → which plan is in force, how many ids it shows and hides
+/opendesign-plan go       → persist a plan (go | plus | pro | max | ultra | all)
+```
+
+- Filtering is a **view**: the store keeps every model, so switching plan is a
+  one-command change with no refetch. `all` (or no setting) shows everything.
+- `PI_OPENDESIGN_PLAN` overrides the stored `opendesign-plan.json` for a session.
+- Ids match exactly after normalising punctuation, by id or by the page's
+  written name (`gpt-6.1-terra` ≡ `gpt-6-1-terra`, `seedream-5.0` ≡
+  `seedream-5-lite-pro`), plus one hand-written alias for the `-eco-1214` id.
+- An id with no row in the table is hidden while a plan is active and reported
+  by count — the table is the only evidence of entitlement.
+- The filter **hides, it does not grant credits**; the gateway still decides
+  whether a call passes.
+
+### Unchanged on purpose
+
+- The curated catalog, the vendor-first donor order and the ceiling clamp.
+- Discovery costs nothing: one `GET /v1/models`, never a `POST /chat/completions`.
+- `PI_OPENDESIGN_LIVE=0` still turns the live layer off entirely.
+- `deepseek-v4.1-flash-1214` and its measured map, inherited from `rgaricano`.
+
+### Tests
+
+`npm test` runs five offline suites (149 assertions): donors, the free refresh,
+the schedule (`scripts/test-schedule.mjs`) and the plan filter
+(`scripts/test-plan.mjs`) are the ones this fork adds.
 
 ## Why this package exists
 
@@ -125,7 +179,7 @@ what the package does rather than a history of how it got there.
 2. **Install**:
 
    ```
-   pi install npm:@lokeraar/pi-opendesign-bridge
+   pi install git:github.com/maiconcrespo/pi-opendesign-bridge
    ```
 
 3. **Authenticate**:
@@ -168,7 +222,15 @@ cache in headless modes. The merged result is stored in
 | Phase | When it runs | Uses network? | What it does |
 |---|---|---|---|
 | **Restore** | Every time Pi creates the provider (`pi -p`, `--list-models`, sessions) | no | Rebuilds the last-known catalog from `models-store.json`, merging again so the curated values win. It only writes back when the merge actually changed something. |
-| **Live fetch** | Interactive startup and `/model` search — 15 second budget, skipped when `PI_OFFLINE` is set | yes | Calls `GET /v1/models`, merges the membership, saves the result. Any error is swallowed on purpose: the curated layer keeps Pi usable regardless. |
+| **Background fetch** | At startup, only when the stored catalog is older than the TTL (24 h by default) | yes, detached | Calls `GET /v1/models` **without being awaited** and writes the result to `models-store.json` for the next session. Nobody waits for it, so a slow gateway cannot delay startup. |
+| **Explicit fetch** | `/opendesign-refresh`, `PI_OPENDESIGN_REFRESH=1`, or Pi's own refresh (`context.force`) | yes, waited | Calls `GET /v1/models`, merges, persists, and reports what was added or dropped — so asking for freshness gets you the answer in the run you asked in. |
+
+> **Why the fetch is detached.** It used to run inside the provider refresh, which Pi awaits, with a 15 s budget. Every startup and every `/model` search therefore cost up to 15 s against a gateway that often answers much slower than that. The live layer only decides *membership*; the curated values that Pi actually needs are already local. Refreshing for the next session is enough, and the explicit path exists for when it is not.
+
+> **Concurrent sessions do not stampede.** An attempt stamp is claimed *before* the request, so five windows opening at once still produce one `GET /models`, not five.
+
+> **A failed fetch buys no silence.** The freshness clock is only set by a successful one, so the next start tries again.
+
 
 ### 🧪 Discovery costs nothing
 
@@ -525,7 +587,38 @@ Curated values live in `~/.pi/agent/models.json` (optional — the bundled catal
 | Env var | Effect |
 |---|---|
 | `PI_OPENDESIGN_LIVE=0` | Disable the live `/models` fetch (curated catalog only). |
+| `PI_OPENDESIGN_TTL_HOURS` | Hours before the stored catalog counts as stale (default `24`). `0` means always due. |
+| `PI_OPENDESIGN_REFRESH=1` | Run the fetch **waited**, in this session, once — the same thing `/opendesign-refresh` does. |
 | `PI_OFFLINE` | Pi-wide: skip the network refresh phase (cache-only restore still runs). |
+
+## 🎫 Plan filter
+
+The gateway says which models **exist** for your key, never which ones your
+subscription **pays for**: `GET /models` carries no tier. So the plan is declared
+once — `/opendesign-plan go` writes `opendesign-plan.json` next to the store —
+and the map in `plan-models.ts` (generated from the pricing page's "Model
+Comparison Across All Plans" table) decides which of the served ids are shown.
+
+```text
+/opendesign-plan          → which plan is in force, how many ids it shows and hides
+/opendesign-plan go       → persist a plan (go | plus | pro | max | ultra | all)
+```
+
+- **Filtering is a view.** The store keeps every model; switching plan changes
+  the list, never the fetch. `all` turns filtering off; so does no setting at
+  all.
+- **Env wins.** `PI_OPENDESIGN_PLAN` overrides the stored file for one session.
+- **Unknown ids are hidden while a plan is active** and reported by count —
+  the table is the only evidence of entitlement. An unreadable plan file leaves
+  filtering off rather than guessing.
+- **Ids match exactly after normalisation** (punctuation dropped), by id or by
+  the page's written name: `gpt-6.1-terra` meets `gpt-6-1-terra`, `seedream-5.0`
+  meets `seedream-5-lite-pro` ("Seedream 5.0"), and the `-1214` variants reach
+  their row. A hand-written alias exists for the one id that needs it.
+
+Go, for reference: **18 of 67** rows (the Coding Plan text models); Plus 58; Pro,
+Max and Ultra 66. The filter hides models, it does not grant credits — the
+gateway still decides whether a call passes.
 
 ## 🚀 Development
 
