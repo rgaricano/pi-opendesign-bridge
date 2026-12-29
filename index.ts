@@ -88,4 +88,13 @@ export default async function (pi: ExtensionAPI) {
     // models.json list) and passes no `baseUrl` either, so models.json wins.
     ...(hasModels ? {} : { baseUrl: cfg?.baseUrl ?? OPENDESIGN_BASE_URL, models: STATIC_MODELS }),
   });
+  pi.registerProvider("opendesign-1", {
+    name: `OpenDesign-1 ${BRIDGE_VERSION}`,
+    api: "openai-completions",
+    authHeader: true,
+    refreshModels: makeRefreshModels({ agentDir, fallbackBaseUrl: OPENDESIGN_BASE_URL }),
+    // Mode 2 only: Mode 1 must not pass `models` (it would replace the
+    // models.json list) and passes no `baseUrl` either, so models.json wins.
+    ...(hasModels ? {} : { baseUrl: cfg?.baseUrl ?? OPENDESIGN_BASE_URL, models: STATIC_MODELS }),
+  });
 }
