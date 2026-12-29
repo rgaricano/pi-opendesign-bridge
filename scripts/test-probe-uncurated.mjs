@@ -34,6 +34,12 @@ import { pathToFileURL } from "node:url";
 const ROOT = join(new URL(".", import.meta.url).pathname, "..");
 const load = (file) => import(pathToFileURL(join(ROOT, file)).href);
 
+// The live layer must be exercised even when the running shell has the kill
+// switch on (Gentle Shell sets PI_OPENDESIGN_LIVE=0 by default), otherwise
+// every assertion below passes or fails for the wrong reason: nothing runs.
+delete process.env.PI_OPENDESIGN_LIVE;
+delete process.env.PI_OFFLINE;
+
 let passed = 0;
 const failed = [];
 function check(name, ok, detail = "") {
@@ -210,6 +216,7 @@ console.log("\na measurement is applied by the next refresh");
   const refresh = makeRefreshModels({ agentDir, baseUrlOverride: "https://example.test/v1" });
   await refresh({
     allowNetwork: true,
+        force: true, // awaited path: these assertions are about the merge, not the schedule
     credential: { type: "api_key", key: "sk-test" },
     stored: undefined,
     signal: new AbortController().signal,
